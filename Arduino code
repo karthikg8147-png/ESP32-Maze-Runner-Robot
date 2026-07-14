@@ -1,0 +1,162 @@
+#include <QTRSensors.h>
+
+// -------- QTR --------
+QTRSensors qtr;
+const uint8_t SensorCount = 8;
+uint16_t sensorValues[SensorCount];
+
+// -------- MOTOR PINS --------
+#define PWMA 33
+#define AIN1 14
+#define AIN2 27
+
+#define PWMB 32
+#define BIN1 26
+#define BIN2 25
+
+#define STBY 4
+
+// -------- BUTTONS --------
+#define CAL_BTN 18
+#define START_BTN 5
+
+// -------- LED --------
+#define RED_LED 2
+#define BLUE_LED 15
+
+// -------- PID --------
+float Kp = 0.15;
+float Kd = 3.0;
+
+int baseSpeed = 120;
+int lastError = 0;
+
+bool calibrated = false;
+bool started = false;
+
+// PWM Channels
+const int channelA = 0;
+const int channelB = 1;
+
+void setup() {
+
+  Serial.begin(115200);
+
+  pinMode(AIN1, OUTPUT);
+  pinMode(AIN2, OUTPUT);
+  pinMode(BIN1, OUTPUT);
+  pinMode(BIN2, OUTPUT);
+  pinMode(STBY, OUTPUT);
+
+  digitalWrite(STBY, HIGH);
+
+  // PWM
+  ledcSetup(channelA, 1000, 8);
+  ledcAttachPin(PWMA, channelA);
+
+  ledcSetup(channelB, 1000, 8);
+  ledcAttachPin(PWMB, channelB);
+
+  pinMode(CAL_BTN, INPUT_PULLUP);
+  pinMode(START_BTN, INPUT_PULLUP);
+
+  pinMode(RED_LED, OUTPUT);
+  pinMode(BLUE_LED, OUTPUT);
+
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(BLUE_LED, LOW);
+
+  qtr.setTypeRC();
+
+  qtr.setSensorPins(
+  (const uint8_t[]){34,35,36,39,23,22,21,19},
+  SensorCount);
+}
+
+// ---------------- MOTOR ----------------
+void setMotor(int left, int right) {
+
+  if (left >= 0) {
+    digitalWrite(AIN1, HIGH);
+    digitalWrite(AIN2, LOW);
+  } else {
+    digitalWrite(AIN1, LOW);
+    digitalWrite(AIN2, HIGH);
+    left = -left;
+  }
+
+  if (right >= 0) {
+    digitalWrite(BIN1, HIGH);
+    digitalWrite(BIN2, LOW);
+  } else {
+    digitalWrite(BIN1, LOW);
+    digitalWrite(BIN2, HIGH);
+    right = -right;
+  }
+
+  left = constrain(left, 0, 255);
+  right = constrain(right, 0, 255);
+
+  ledcWrite(channelA, left);
+  ledcWrite(channelB, right);
+}
+
+// ---------------- CALIBRATION ----------------
+void calibrateSensors() {
+
+  setMotor(0,0);
+
+  digitalWrite(RED_LED, HIGH);
+  digitalWrite(BLUE_LED, LOW);
+
+  for(int i=0;i<200;i++){
+    qtr.calibrate();
+    delay(10);
+  }
+
+  digitalWrite(RED_LED, LOW);
+
+  calibrated = true;
+}
+
+// ---------------- LOOP ----------------
+void loop() {
+
+  if(digitalRead(CAL_BTN)==LOW){
+    calibrateSensors();
+    delay(500);
+  }
+
+  if(digitalRead(START_BTN)==LOW && calibrated){
+    started = true;
+    digitalWrite(BLUE_LED,HIGH);
+    delay(500);
+  }
+
+  if(started){
+
+    uint16_t position = qtr.readLineBlack(sensorValues);
+
+    // Stop if line is lost
+    if(position==0 || position==7000){
+      setMotor(0,0);
+      return;
+    }
+
+    int error = position - 3500;
+
+    int derivative = error - lastError;
+
+    int correction = (Kp * error) + (Kd * derivative);
+
+    int leftSpeed = baseSpeed + correction;
+    int rightSpeed = baseSpeed - correction;
+
+    leftSpeed = constrain(leftSpeed,0,255);
+    rightSpeed = constrain(rightSpeed,0,255);
+
+    setMotor(leftSpeed,rightSpeed);
+
+    lastError = error;
+  }
+}
